@@ -1,0 +1,79 @@
+import requests, time
+from telegram import Bot
+from datetime import datetime, timedelta
+
+# --- CONFIGURACIÓN ---
+BOT_TOKEN = "7655174133:AAH67ejrtQlkW6I3tqEgq5293NOESI_480I"
+CHAT_ID = "709234519"
+
+POOL_ADDRESS = "0x76309A9a56309104518847BbA321c261B7B4a43f"
+CONTRACT_USDT0 = "0xB8CE59FC3717ada4C02eaDF9682A9e934F625ebb"
+
+API_URL = (
+    "https://api.routescan.io/v2/network/mainnet/evm/9745/etherscan/api"
+    "?module=account"
+    "&action=tokenbalance"
+    f"&contractaddress={CONTRACT_USDT0}"
+    f"&address={POOL_ADDRESS}"
+    "&tag=latest"
+    "&apikey=YourApiKeyToken"  # opcional
+)
+
+# Parámetros
+THRESHOLD = 10000        # umbral de alerta
+CHECK_INTERVAL = 60      # 1 minuto
+SUMMARY_INTERVAL = 3600  # 1 hora en segundos
+
+bot = Bot(token=BOT_TOKEN)
+alerted = False
+last_summary_time = datetime.now() - timedelta(seconds=SUMMARY_INTERVAL)
+last_error = False
+
+def get_balance():
+    try:
+        r = requests.get(API_URL, timeout=10)
+        data = r.json()
+        if data.get("status") == "1" and "result" in data:
+            return int(data["result"]) / 1e6  # USDT0 tiene 6 decimales
+        else:
+            print("⚠️ Error en respuesta:", data)
+            return None
+    except Exception as e:
+        print("❌ Error de conexión:", e)
+        return None
+
+def send_message(text):
+    try:
+        bot.send_message(chat_id=CHAT_ID, text=text)
+    except Exception as e:
+        print("⚠️ Error enviando mensaje:", e)
+
+# --- LOOP PRINCIPAL ---
+while True:
+    now = datetime.now()
+    balance = get_balance()
+
+    if balance is not None:
+        print(f"[{now.strftime('%Y-%m-%d %H:%M:%S')}] Available Liq: {balance:.5f} USDT0")
+
+        # ALERTA inmediata si supera el umbral
+        if balance > THRESHOLD and not alerted:
+            send_message(f"🚨 {now.strftime('%Y-%m-%d %H:%M:%S')}\nAvailable Liq: {balance:.5f} USDT0 (superó {THRESHOLD})")
+            alerted = True
+        elif balance <= THRESHOLD:
+            alerted = False
+
+        # Resumen horario si no supera el umbral
+        if balance <= THRESHOLD and (now - last_summary_time).total_seconds() >= SUMMARY_INTERVAL:
+            send_message(f"💧 {now.strftime('%Y-%m-%d %H:%M:%S')}\nAvailable Liq: {balance:.5f} USDT0")
+            last_summary_time = now
+
+        last_error = False
+
+    else:
+        print(f"[{now.strftime('%Y-%m-%d %H:%M:%S')}] No se pudo obtener balance.")
+        if not last_error:
+            send_message(f"⚠️ {now.strftime('%Y-%m-%d %H:%M:%S')}\nNo se pudo obtener balance del pool.")
+            last_error = True
+
+    time.sleep(CHECK_INTERVAL)
